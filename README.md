@@ -57,13 +57,27 @@ The routes were also exercised against a running production build: unsigned, bad
 
 Writing them found a bug: **if the status request failed (offline, for instance), the success page waited for ever** instead of saying what to check. My first fix counted a failed request as a try; an independent review then pointed out that a request which never completes would still hang the page. The page now gives up on a 30-second deadline of its own, whatever the requests do, and a test holds a request open to check it. On the final code I broke the app on purpose in 14 places (signature check removed, email not sent, any subscription shown as active, each earlier version of the success page restored, polling never stopped, the deadline left running after success, among others) and a test failed each time.
 
+### Against real Stripe (sandbox), once, by hand
+
+The automated tests never reach Stripe, so on 2026-11-29 the production build was run once against a fresh Stripe sandbox, with webhooks delivered by `stripe listen`:
+
+| Check | Result |
+|---|---|
+| Checkout, Team plan, test card 4242 | Stripe's hosted page took the payment; 13 webhook deliveries, each answered 200; the success page turned to "active" |
+| Stripe resends the same `checkout.session.completed` | ignored; still active |
+| The subscription is cancelled at Stripe | `customer.subscription.deleted` arrives; status "canceled" |
+| The old checkout event is resent after the cancellation | still "canceled" |
+| Test card 4000 0000 0000 0002 (always declined) | Checkout shows the decline; nothing is recorded for that email |
+
+This was a single manual run, not part of CI.
+
 ## Limits (deliberate, for a demo)
 
 - No user accounts or login. `GET /api/subscription?email=` returns the plan and status for any email, which a real product would protect.
 - Subscription state defaults to memory, so it resets on restart (`DATABASE_PATH` persists it).
 - Only `checkout.session.completed` and `customer.subscription.deleted` are handled. There is no handling of `customer.subscription.updated`, failed renewals, asynchronous payment methods, invoices, proration or a customer portal, so a failed renewal would leave a record "active". Card payments are the supported path.
 - The default store is in memory and per process, so a deployed copy forgets state on restart and does not share it across instances. Set `DATABASE_PATH` (one process, one disk) for anything longer-lived.
-- The browser tests stop at Stripe's door: they never load Stripe's hosted checkout page or receive a delivery from Stripe. Chromium only.
+- The browser tests stop at Stripe's door: they never load Stripe's hosted checkout page or receive a delivery from Stripe (the one manual run above did). Chromium only.
 
 ## Licence
 
